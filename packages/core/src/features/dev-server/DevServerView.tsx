@@ -36,6 +36,7 @@ const RUNTIMES: { id: Runtime; label: string }[] = [
 export function DevServerView() {
   const projectRoot = useAppStore((s) => s.projectRoot);
   const servers = useDevServerStore((s) => s.servers);
+  const previewServerId = useDevServerStore((s) => s.previewServerId);
   const start = useDevServerStore((s) => s.start);
 
   const [runtime, setRuntime] = useState<Runtime>('node');
@@ -52,6 +53,13 @@ export function DevServerView() {
       setSelectedId(servers[0]?.id ?? null);
     }
   }, [servers, selectedId]);
+
+  useEffect(() => {
+    if (previewServerId) {
+      setSelectedId(previewServerId);
+      setPreviewOpen(true);
+    }
+  }, [previewServerId]);
 
   function changeRuntime(r: Runtime) {
     setRuntime(r);
@@ -223,7 +231,7 @@ function ServerDetail({
   });
 
   if (!srv) return null;
-  const url = `http://localhost:${srv.port}`;
+  const url = `http://${srv.previewHost}:${srv.port}${srv.previewPath}`;
   const canPreview = srv.status === 'running';
 
   return (

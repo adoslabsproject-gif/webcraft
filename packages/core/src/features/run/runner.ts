@@ -1,6 +1,31 @@
 import { Command } from '@tauri-apps/plugin-shell';
 import { listDir, readFile } from '../../lib/ipc/fs';
 import { useDevServerStore } from '../dev-server/dev-server-store';
+import { useAppStore } from '../../store/app-store';
+
+// #region debug log
+const RUN_DEBUG_ENDPOINT = 'http://localhost:59371/ingest/c020c0';
+function debugRunLog(
+  hypothesisId: string,
+  location: string,
+  message: string,
+  data: Record<string, unknown> = {},
+) {
+  void fetch(RUN_DEBUG_ENDPOINT, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      sessionId: 'c020c0',
+      runId: 'html-server-1',
+      hypothesisId,
+      location,
+      message,
+      data,
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+}
+// #endregion
 
 /// Run dispatcher — given a file path, pick the right runner and execute it.
 /// Returns a short description of what was launched so the UI can confirm.
@@ -26,10 +51,25 @@ export type RunChoice =
   | { kind: 'auto'; label: string; runFn: () => Promise<void> }
   | { kind: 'script'; name: string; cmd: string; runFn: () => Promise<void> };
 
+function normalizeFsPath(path: string): string {
+  return path.replace(/\\/g, '/');
+}
+
 export async function planRun(filePath: string, projectRoot: string | null): Promise<RunChoice[]> {
-  const cwd = projectRoot ?? filePath.split('/').slice(0, -1).join('/');
-  const name = filePath.split('/').pop() ?? '';
+  const normalizedFilePath = normalizeFsPath(filePath);
+  const cwd = projectRoot
+    ? normalizeFsPath(projectRoot)
+    : normalizedFilePath.split('/').slice(0, -1).join('/');
+  const name = normalizedFilePath.split('/').pop() ?? '';
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
+
+  // #region debug log
+  debugRunLog('H1', 'runner.ts:planRun', 'run plan entered', {
+    extension: ext,
+    filePathUsesBackslash: filePath.includes('\\'),
+    projectRootProvided: projectRoot !== null,
+  });
+  // #endregion
 
   if (name === 'package.json') {
     return parsePackageJsonScripts(filePath, cwd);
@@ -54,7 +94,23 @@ export async function planRun(filePath: string, projectRoot: string | null): Pro
   }
 
   if (ext === 'html' || ext === 'htm') {
-    const fileDir = filePath.split('/').slice(0, -1).join('/');
+    const rootPath = projectRoot ? normalizeFsPath(projectRoot).replace(/\/+$/, '') : '';
+    const relativeFilePath =
+      rootPath && normalizedFilePath.startsWith(`${rootPath}/`)
+        ? normalizedFilePath.slice(rootPath.length + 1)
+        : name;
+    const serverRoot =
+      rootPath && normalizedFilePath.startsWith(`${rootPath}/`)
+        ? rootPath
+        : normalizedFilePath.split('/').slice(0, -1).join('/');
+    const previewPath = `/${relativeFilePath.split('/').map(encodeURIComponent).join('/')}`;
+    // #region debug log
+    debugRunLog('H2', 'runner.ts:html', 'static server plan created', {
+      filePathUsesBackslash: filePath.includes('\\'),
+      serverRootEmpty: serverRoot.length === 0,
+      servesProjectRoot: serverRoot === rootPath,
+    });
+    // #endregion
     return [
       {
         kind: 'auto',
@@ -62,10 +118,14 @@ export async function planRun(filePath: string, projectRoot: string | null): Pro
         runFn: async () => {
           await useDevServerStore.getState().start({
             runtime: 'static',
-            cwd: fileDir,
-            command: 'npx --yes sirv-cli --port ${PORT} --single .',
+            cwd: serverRoot,
+            command: 'npx --yes sirv-cli --host 127.0.0.1 --port ${PORT} --single .',
             port: 8080,
+            openPreview: true,
+            previewPath,
+            previewHost: '127.0.0.1',
           });
+          useAppStore.getState().openDevServerTab();
         },
       },
     ];
@@ -347,7 +407,7 @@ async function parsePackageJsonScripts(
   // tree (e.g. user opened ~/ as projectRoot but a real package.json lives in
   // ~/Sites/Foo/ — scripts like "node src/server.js" resolve relative to cwd
   // and would crash with MODULE_NOT_FOUND).
-  const pkgDir = filePath.split('/').slice(0, -1).join('/');
+  const pkgDir = normalizeFsPath(filePath).split('/').slice(0, -1).join('/');
   try {
     const raw = await readFile(filePath);
     const json = JSON.parse(raw) as { scripts?: Record<string, string> };
@@ -629,18 +689,39 @@ export async function planActiveRun(
   // project (e.g. user had getloud/package.json open, then opened Sara — the
   // tab survived) would hijack Play and run that foreign project instead of
   // the one whose folder is currently open.
+  const normalizedFilePath = filePath ? normalizeFsPath(filePath) : null;
+  const normalizedProjectRoot = projectRoot
+    ? normalizeFsPath(projectRoot).replace(/\/+$/, '')
+    : null;
   const activeFileInProject =
     filePath &&
     !filePath.startsWith('webcraft://') &&
-    (projectRoot ? filePath.startsWith(`${projectRoot}/`) : true);
+    (normalizedProjectRoot ? normalizedFilePath?.startsWith(`${normalizedProjectRoot}/`) : true);
+
+  // #region debug log
+  debugRunLog('H1', 'runner.ts:planActiveRun', 'active file scope checked', {
+    hasFile: Boolean(filePath),
+    filePathUsesBackslash: Boolean(filePath?.includes('\\')),
+    projectRootProvided: projectRoot !== null,
+    activeFileInProject: Boolean(activeFileInProject),
+  });
+  // #endregion
 
   if (activeFileInProject && filePath) {
     const choices = await planRun(filePath, projectRoot);
     if (choices.length === 1 && choices[0]) {
-      return { status: 'one', choice: choices[0], source: filePath.split('/').pop() ?? filePath };
+      return {
+        status: 'one',
+        choice: choices[0],
+        source: normalizeFsPath(filePath).split('/').pop() ?? filePath,
+      };
     }
     if (choices.length > 1) {
-      return { status: 'many', choices, source: filePath.split('/').pop() ?? filePath };
+      return {
+        status: 'many',
+        choices,
+        source: normalizeFsPath(filePath).split('/').pop() ?? filePath,
+      };
     }
   }
   if (projectRoot) {
@@ -655,6 +736,11 @@ export async function planActiveRun(
       }
     }
   }
+  // #region debug log
+  debugRunLog('H4', 'runner.ts:planActiveRun', 'no runnable plan found', {
+    projectRootProvided: projectRoot !== null,
+  });
+  // #endregion
   return { status: 'nothing' };
 }
 

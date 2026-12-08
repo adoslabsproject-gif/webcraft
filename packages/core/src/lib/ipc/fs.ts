@@ -16,9 +16,17 @@ export interface FsEntry {
   isDirectory: boolean;
 }
 
-export async function pickFolder(): Promise<string | null> {
-  const result = await open({ directory: true, multiple: false, title: 'Open Folder' });
-  return typeof result === 'string' ? result : null;
+let folderPickerPromise: Promise<string | null> | null = null;
+
+export function pickFolder(): Promise<string | null> {
+  if (folderPickerPromise) return folderPickerPromise;
+
+  folderPickerPromise = invoke<string | null>('webcraft_pick_folder')
+    .finally(() => {
+      folderPickerPromise = null;
+    });
+
+  return folderPickerPromise;
 }
 
 export async function pickFile(

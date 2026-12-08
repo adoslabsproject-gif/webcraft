@@ -206,7 +206,14 @@
         { "name": "terraform", "cmd": "terraform", "args": true }
       ]
     },
-    "shell:allow-spawn",
+    {
+      "identifier": "shell:allow-spawn",
+      "allow": [
+        { "name": "sh", "cmd": "sh", "args": true },
+        { "name": "git-bash", "cmd": "C:\\Program Files\\Git\\bin\\bash.exe", "args": true },
+        { "name": "git-bash-x86", "cmd": "C:\\Program Files (x86)\\Git\\bin\\bash.exe", "args": true }
+      ]
+    },
     "shell:allow-kill",
     "shell:allow-stdin-write"
   ]

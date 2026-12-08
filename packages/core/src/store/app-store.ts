@@ -33,6 +33,11 @@ export const DB_STUDIO_TAB_ID = 'webcraft://db-studio';
 export const CHAT_TAB_ID = 'webcraft://ai-chat';
 export const DEV_SERVER_TAB_ID = 'webcraft://dev-server';
 export const TOOL_LIBRARY_TAB_ID = 'webcraft://tool-library';
+const LAST_OPENED_FOLDER_KEY = 'webcraft:last-opened-folder';
+
+function readLastOpenedFolder(): string | null {
+  return typeof localStorage === 'undefined' ? null : localStorage.getItem(LAST_OPENED_FOLDER_KEY);
+}
 
 export interface Problem {
   id: string;
@@ -60,6 +65,7 @@ interface AppState {
   editorTabs: EditorTab[];
   activeEditorTabId: string | null;
   projectRoot: string | null;
+  lastOpenedFolder: string | null;
   problems: Problem[];
   /// Text waiting to be inserted into the chat composer. Set by "Fix with
   /// AI" / welcome prompt cards BEFORE the chat tab mounts; MessageInput
@@ -115,6 +121,7 @@ export const useAppStore = create<AppState>((set) => ({
   editorTabs: [],
   activeEditorTabId: null,
   projectRoot: null,
+  lastOpenedFolder: readLastOpenedFolder(),
   problems: [],
   chatPrefill: null,
   scanProblems: [],
@@ -152,7 +159,14 @@ export const useAppStore = create<AppState>((set) => ({
       return { editorTabs: remaining, activeEditorTabId: nextActive };
     }),
   setActiveEditorTab: (id: string | null) => set({ activeEditorTabId: id }),
-  setProjectRoot: (root: string | null) => set({ projectRoot: root }),
+  setProjectRoot: (root: string | null) =>
+    set(() => {
+      if (!root) return { projectRoot: null };
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(LAST_OPENED_FOLDER_KEY, root);
+      }
+      return { projectRoot: root, lastOpenedFolder: root };
+    }),
   openDbStudioTab: () =>
     set((s: AppState) => openOrFocusSingleton(s, DB_STUDIO_TAB_ID, 'DB Studio', 'db-studio')),
   openChatTab: () => set((s: AppState) => openOrFocusSingleton(s, CHAT_TAB_ID, 'AI Chat', 'chat')),
