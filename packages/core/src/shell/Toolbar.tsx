@@ -6,6 +6,7 @@ import {
   FilePlus,
   FolderOpen,
   GitBranch,
+  History,
   Loader2,
   MessageSquare,
   PanelBottom,
@@ -44,6 +45,7 @@ export function Toolbar() {
   const toggleSidebar = useAppStore((s) => s.toggleSidebar);
   const newUntitledFile = useAppStore((s) => s.newUntitledFile);
   const projectRoot = useAppStore((s) => s.projectRoot);
+  const lastOpenedFolder = useAppStore((s) => s.lastOpenedFolder);
   const activeTab = useAppStore(
     (s) => s.editorTabs.find((t) => t.id === s.activeEditorTabId) ?? null,
   );
@@ -128,6 +130,13 @@ export function Toolbar() {
               if (f) setProjectRoot(f);
             }}
           />
+          {lastOpenedFolder ? (
+            <ToolBtn
+              icon={History}
+              label="Reopen Last Folder"
+              onClick={() => setProjectRoot(lastOpenedFolder)}
+            />
+          ) : null}
           <ToolBtn icon={FilePlus} label="New File" shortcut="⌘N" onClick={newUntitledFile} />
           <ToolBtn icon={Save} label="Save" shortcut="⌘S" onClick={triggerSave} />
           <ToolBtn

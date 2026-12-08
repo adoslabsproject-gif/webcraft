@@ -8,8 +8,14 @@ window.console.error = (...args: unknown[]) => {
   _origError.apply(window.console, args);
 };
 window.addEventListener('error', (e) => {
+  // #region debug log
+  debugLog('D', 'window error', { message: e.message, filename: e.filename, line: e.lineno });
+  // #endregion
   if (e.message && RESIZE_OBS_NOISE.test(e.message)) e.stopImmediatePropagation();
 });
+// #region debug log
+window.addEventListener('beforeunload', () => debugLog('F', 'renderer beforeunload'));
+// #endregion
 
 /// Triple-Esc emergency reset — closes any stuck overlay/modal.
 let escStreak = 0;
@@ -100,6 +106,13 @@ function escapeHtml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 window.addEventListener('unhandledrejection', (e) => {
+  // #region debug log
+  const reason = e.reason;
+  debugLog('D', 'unhandled rejection', {
+    name: reason instanceof Error ? reason.name : typeof reason,
+    message: reason instanceof Error ? reason.message : String(reason),
+  });
+  // #endregion
   if (isBenignRejection(e.reason)) {
     // Suppress the default console spam too — these fire on every tab
     // switch and would bury real errors.
@@ -120,6 +133,66 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import './styles/global.css';
+
+// #region debug log
+const DEBUG_ENDPOINT = 'http://localhost:59371/ingest/c020c0';
+function debugLog(hypothesisId: string, message: string, data: Record<string, unknown> = {}) {
+  void fetch(DEBUG_ENDPOINT, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      sessionId: 'c020c0',
+      runId: 'baseline-1',
+      hypothesisId,
+      location: 'main.tsx',
+      message,
+      data,
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+}
+debugLog('D', 'renderer entry reached');
+// #endregion
+
+// #region debug log
+const _debugOrigError = window.console.error;
+window.console.error = (...args: unknown[]) => {
+  if (args[0] === '[ErrorBoundary]') {
+    const error = args[2];
+    debugLog('G', 'React error boundary', {
+      label: typeof args[1] === 'string' ? args[1] : '',
+      errorType: error instanceof Error ? error.name : typeof error,
+      componentStack: typeof args[3] === 'string' ? args[3].slice(0, 1200) : '',
+    });
+  }
+  _debugOrigError.apply(window.console, args);
+};
+// #endregion
+
+// #region debug log
+let debugPointerCount = 0;
+let debugLastPointerAt = 0;
+window.addEventListener(
+  'pointerdown',
+  (event) => {
+    if (debugPointerCount >= 80) return;
+    debugPointerCount += 1;
+    const now = Date.now();
+    const target = event.target instanceof Element ? event.target : null;
+    debugLog('E', 'pointerdown', {
+      count: debugPointerCount,
+      deltaMs: debugLastPointerAt ? now - debugLastPointerAt : 0,
+      tag: target?.tagName ?? 'unknown',
+      role: target?.getAttribute('role') ?? '',
+      className: typeof target?.className === 'string' ? target.className.slice(0, 100) : '',
+      x: event.clientX,
+      y: event.clientY,
+    });
+    debugLastPointerAt = now;
+  },
+  true,
+);
+// #endregion
 
 /// Monaco — self-hosted (no CDN). Web workers are bundled by Vite as
 /// separate chunks so syntax/language services don't block the main thread.
@@ -184,3 +257,21 @@ createRoot(rootEl).render(
     <App />
   </StrictMode>,
 );
+// #region debug log
+debugLog('D', 'React root render requested');
+// #endregion
+
+// #region debug log
+window.addEventListener('securitypolicyviolation', (event) => {
+  let blockedOrigin = '';
+  try {
+    blockedOrigin = new URL(event.blockedURI).origin;
+  } catch {
+    blockedOrigin = event.blockedURI;
+  }
+  debugLog('H6', 'Content Security Policy violation', {
+    directive: event.violatedDirective,
+    blockedOrigin,
+  });
+});
+// #endregion

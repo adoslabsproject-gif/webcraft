@@ -8,24 +8,40 @@
 /// src-tauri/sidecar-runtime, which tauri.conf ships as a resource.
 /// Native modules are compiled per-platform on each CI runner.
 
+import { randomUUID } from 'node:crypto';
 import { execSync } from 'node:child_process';
-import { existsSync, readdirSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const workspaceRoot = join(here, '..', '..', '..');
 const target = join(here, '..', 'src-tauri', 'sidecar-runtime');
+const isWindows = process.platform === 'win32';
+const staging = isWindows ? join(tmpdir(), `webcraft-sidecar-${randomUUID()}`) : target;
+const deployTarget = isWindows ? relative(workspaceRoot, staging) : target;
+const childConcurrency = isWindows ? ' --child-concurrency=1' : '';
+
+if (isWindows && isAbsolute(deployTarget)) {
+  throw new Error('deploy-sidecar: the system temp directory must be on the workspace volume');
+}
 
 rmSync(target, { recursive: true, force: true });
 
 // hoisted linker → REAL files, no symlinks: the Tauri resource copier
 // silently drops pnpm's symlinked top-level entries, which broke module
 // resolution inside the packaged app.
-execSync(
-  `pnpm --filter @webcraft/server --prod --config.node-linker=hoisted deploy ${JSON.stringify(target)}`,
-  { cwd: workspaceRoot, stdio: 'inherit' },
-);
+// Windows deploys need serial shim creation; the .bin directory is pruned below.
+try {
+  execSync(
+    `pnpm --filter @webcraft/server --prod --config.node-linker=hoisted${childConcurrency} deploy ${JSON.stringify(deployTarget)}`,
+    { cwd: workspaceRoot, stdio: 'inherit' },
+  );
+  if (isWindows) renameSync(staging, target);
+} finally {
+  if (isWindows) rmSync(staging, { recursive: true, force: true });
+}
 
 // Symlinks must not survive into the bundle: the macOS resource copier
 // drops them silently and linuxdeploy fails HARD on dangling ones inside

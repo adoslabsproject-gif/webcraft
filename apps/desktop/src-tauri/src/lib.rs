@@ -14,7 +14,7 @@ mod voice;
 
 use fs_ops::{
     webcraft_exists, webcraft_mkdir, webcraft_read_dir, webcraft_read_file, webcraft_remove,
-    webcraft_rename, webcraft_write_file,
+    webcraft_pick_folder, webcraft_rename, webcraft_write_file,
 };
 use pty::{pty_input, pty_kill, pty_resize, pty_spawn, PtyState};
 use secrets::{secret_delete, secret_get, secret_set};
@@ -24,14 +24,35 @@ use voice::{voice_start, voice_stop_transcribe, voice_stt_download, voice_stt_pr
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // #region debug log
+    sidecar::debug_log("A", "lib.rs:run", "native app entry", "");
+    // #endregion
+    // #region debug log
+    let default_panic_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let location = info
+            .location()
+            .map(|location| format!("{}:{}", location.file(), location.line()))
+            .unwrap_or_default();
+        sidecar::debug_log("F", "lib.rs:panic", "native panic", &location);
+        default_panic_hook(info);
+    }));
+    // #endregion
     tauri::Builder::default()
         // Quit the whole app when the last window is closed. Default Tauri
         // behaviour keeps the binary running in background on macOS — that
         // wastes CPU (Vite/Cargo watchers) and heats the laptop up.
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { .. } = event {
+                // #region debug log
+                sidecar::debug_log("F", "lib.rs:window", "window close requested", "");
+                // #endregion
                 let app = window.app_handle().clone();
                 app.exit(0);
+            } else if let tauri::WindowEvent::Destroyed = event {
+                // #region debug log
+                sidecar::debug_log("F", "lib.rs:window", "window destroyed", "");
+                // #endregion
             }
         })
         .plugin(tauri_plugin_fs::init())
@@ -54,6 +75,7 @@ pub fn run() {
             webcraft_remove,
             webcraft_rename,
             webcraft_exists,
+            webcraft_pick_folder,
             webcraft_sidecar_port,
             voice_stt_present,
             voice_stt_download,
@@ -64,8 +86,17 @@ pub fn run() {
             secret_delete,
         ])
         .setup(|app| {
+            // #region debug log
+            sidecar::debug_log("A", "lib.rs:setup", "setup entered", "");
+            // #endregion
             menu::install(app.handle())?;
+            // #region debug log
+            sidecar::debug_log("A", "lib.rs:setup", "menu installed", "");
+            // #endregion
             sidecar::spawn_sidecar(app.state::<SidecarState>());
+            // #region debug log
+            sidecar::debug_log("A", "lib.rs:setup", "sidecar launch requested", "");
+            // #endregion
             Ok(())
         })
         .run(tauri::generate_context!())

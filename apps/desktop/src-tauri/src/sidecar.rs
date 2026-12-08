@@ -8,10 +8,53 @@
 ///   - On window CloseRequested we send SIGTERM (handled by on_window_event in lib.rs)
 ///   - If the binary exits unexpectedly, calls return 0 (renderer knows to retry)
 
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::io::{BufRead, BufReader};
 use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+// #region debug log
+const DEBUG_LOG_PATH: &str =
+    r"C:\Users\ADMINI~1\AppData\Local\Temp\debug-agent\debug-c020c0.log";
+
+pub fn debug_log(hypothesis_id: &str, location: &str, message: &str, detail: &str) {
+    fn escape(value: &str) -> String {
+        value
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r")
+    }
+
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or_default();
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(DEBUG_LOG_PATH)
+    {
+        let _ = writeln!(
+            file,
+            "{{\"sessionId\":\"c020c0\",\"runId\":\"baseline-1\",\"hypothesisId\":\"{}\",\"location\":\"{}\",\"message\":\"{}\",\"data\":{{\"detail\":\"{}\"}},\"timestamp\":{}}}",
+            escape(hypothesis_id),
+            escape(location),
+            escape(message),
+            escape(detail),
+            timestamp
+        );
+    }
+}
+// #endregion
 
 #[derive(Default)]
 pub struct SidecarState {
@@ -125,28 +168,46 @@ pub fn spawn_sidecar(state: tauri::State<SidecarState>) {
     let bundle = match sidecar_bundle_path() {
         Some(p) => p,
         None => {
+            // #region debug log
+            debug_log("B", "sidecar.rs:spawn_sidecar", "bundle not found", "");
+            // #endregion
             eprintln!("[sidecar] bundle not found — LSP/RAG/MCP unavailable");
             return;
         }
     };
+    // #region debug log
+    debug_log("B", "sidecar.rs:spawn_sidecar", "bundle located", &bundle.display().to_string());
+    // #endregion
     let node = match locate_node() {
         Some(n) => n,
         None => {
+            // #region debug log
+            debug_log("B", "sidecar.rs:spawn_sidecar", "node binary not found", "");
+            // #endregion
             eprintln!("[sidecar] node binary not found");
             return;
         }
     };
+    // #region debug log
+    debug_log("C", "sidecar.rs:spawn_sidecar", "launching sidecar", &node);
+    // #endregion
     eprintln!("[sidecar] spawning {} {}", node, bundle.display());
-    let child = Command::new(&node)
+    let mut node_command = Command::new(&node);
+    node_command
         .arg(bundle)
         .arg("--port")
         .arg("0")
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn();
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    node_command.creation_flags(CREATE_NO_WINDOW);
+    let child = node_command.spawn();
     let mut child = match child {
         Ok(c) => c,
         Err(e) => {
+            // #region debug log
+            debug_log("C", "sidecar.rs:spawn_sidecar", "spawn failed", &e.to_string());
+            // #endregion
             eprintln!("[sidecar] spawn failed: {}", e);
             return;
         }
@@ -162,6 +223,9 @@ pub fn spawn_sidecar(state: tauri::State<SidecarState>) {
             if let Some(rest) = line.strip_prefix("SIDECAR_READY ") {
                 if let Ok(p) = rest.trim().parse::<u16>() {
                     *port_handle.lock().unwrap() = p;
+                    // #region debug log
+                    debug_log("C", "sidecar.rs:stdout", "sidecar ready", &p.to_string());
+                    // #endregion
                     eprintln!("[sidecar] ready on 127.0.0.1:{}", p);
                 }
             } else {
@@ -178,7 +242,17 @@ pub fn spawn_sidecar(state: tauri::State<SidecarState>) {
 
     // Reap child on process exit
     thread::spawn(move || {
-        let _ = child.wait();
+        let status = child.wait();
+        // #region debug log
+        let detail = match status {
+            Ok(status) => format!("success={}, code={:?}", status.success(), status.code()),
+            Err(error) => format!("wait failed: {}", error),
+        };
+        debug_log("C", "sidecar.rs:child", "sidecar exit status", &detail);
+        // #endregion
+        // #region debug log
+        debug_log("C", "sidecar.rs:child", "sidecar exited", "");
+        // #endregion
         eprintln!("[sidecar] exited");
     });
 }

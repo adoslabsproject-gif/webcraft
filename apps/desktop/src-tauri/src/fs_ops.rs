@@ -1,4 +1,8 @@
 use std::path::Path;
+use std::path::PathBuf;
+use tauri::{Manager, Window};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_fs::FsExt;
 
 /// Native file operations — bypass tauri-plugin-fs ACL.
 ///
@@ -83,4 +87,62 @@ pub async fn webcraft_rename(from: String, to: String) -> Result<(), String> {
 #[tauri::command]
 pub async fn webcraft_exists(path: String) -> Result<bool, String> {
     Ok(tokio::fs::try_exists(&path).await.unwrap_or(false))
+}
+
+#[tauri::command]
+pub async fn webcraft_pick_folder(window: Window) -> Result<Option<String>, String> {
+    // #region debug log
+    crate::sidecar::debug_log("I", "fs_ops.rs:webcraft_pick_folder", "folder picker started", "");
+    // #endregion
+    let (sender, receiver) = std::sync::mpsc::channel();
+    window.dialog().file().pick_folder(move |selection| {
+        let selection = selection
+            .map(|file| file.into_path().map_err(|error| error.to_string()))
+            .transpose();
+        // #region debug log
+        crate::sidecar::debug_log(
+            "I",
+            "fs_ops.rs:webcraft_pick_folder",
+            "folder picker callback",
+            if selection.as_ref().map_or(false, |path| path.is_some()) {
+                "selected"
+            } else {
+                "cancelled or failed"
+            },
+        );
+        // #endregion
+        let _ = sender.send(selection);
+    });
+
+    let selection = tauri::async_runtime::spawn_blocking(move || receiver.recv())
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error)?;
+
+    if let Some(path) = &selection {
+        let tauri_scope = window.state::<tauri::scope::Scopes>();
+        if let Some(scope) = window.try_fs_scope() {
+            scope
+                .allow_directory(path, false)
+                .map_err(|error| error.to_string())?;
+        }
+        tauri_scope
+            .allow_directory(path, false)
+            .map_err(|error| error.to_string())?;
+    }
+
+    // #region debug log
+    crate::sidecar::debug_log(
+        "I",
+        "fs_ops.rs:webcraft_pick_folder",
+        "folder picker completed",
+        if selection.is_some() {
+            "selected"
+        } else {
+            "cancelled"
+        },
+    );
+    // #endregion
+    Ok(selection.map(|path: PathBuf| path.to_string_lossy().into_owned()))
 }

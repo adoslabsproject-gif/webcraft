@@ -47,6 +47,19 @@ export interface ShellSpawn {
   args: string[];
 }
 
+function withWindowsScriptShell(
+  opts: { cwd?: string; env?: Record<string, string> },
+): { cwd?: string; env?: Record<string, string> } {
+  if (!isWindows() || !winBashName) return opts;
+  const bashPath = GIT_BASH_CANDIDATES.find((candidate) => candidate.scopeName === winBashName)
+    ?.path;
+  if (!bashPath) return opts;
+  return {
+    ...opts,
+    env: { ...opts.env, npm_config_script_shell: bashPath },
+  };
+}
+
 /// Resolve the shell invocation for a POSIX command string. Throws with an
 /// actionable message when no POSIX shell exists (Windows without Git).
 export async function posixShell(cmd: string): Promise<ShellSpawn> {
@@ -63,7 +76,7 @@ export async function execPosix(
   opts: { cwd?: string; env?: Record<string, string> } = {},
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   const spawn = await posixShell(cmd);
-  const result = await Command.create(spawn.program, spawn.args, opts).execute();
+  const result = await Command.create(spawn.program, spawn.args, withWindowsScriptShell(opts)).execute();
   return { code: result.code, stdout: result.stdout, stderr: result.stderr };
 }
 
@@ -74,5 +87,5 @@ export async function createPosix(
   opts: { cwd?: string; env?: Record<string, string> } = {},
 ): Promise<ReturnType<typeof Command.create>> {
   const spawn = await posixShell(cmd);
-  return Command.create(spawn.program, spawn.args, opts);
+  return Command.create(spawn.program, spawn.args, withWindowsScriptShell(opts));
 }
